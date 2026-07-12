@@ -1,0 +1,23 @@
+## Build
+bin/
+obj/
+x64/
+Win32/
+Debug/
+Release/
+*.user
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+.vs/
+ipch/
+*.aps
+*.ncb
+*.opendb
+*.pdb
+*.ilk
+*.exp
+*.iobj
+*.ipdb
