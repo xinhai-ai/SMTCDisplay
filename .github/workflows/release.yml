@@ -1,0 +1,164 @@
+# 推送版本标签 (v*) 时自动编译并创建 GitHub Release
+# 示例:
+#   git tag v1.1.0
+#   git push origin v1.1.0
+#
+# 也可在 Actions 页手动 workflow_dispatch 触发（需填写 tag 名）
+
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.1.0)，须已存在或将用于 release 名称"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  # GitHub-hosted runner 多为 VS2022，覆盖本地 v142 工具集
+  PLATFORM_TOOLSET: v143
+  CONFIGURATION: Release
+
+jobs:
+  build:
+    name: Build Windows
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build plugin x64
+        run: >
+          msbuild SMTCDisplay.sln
+          /m
+          /p:Configuration=${{ env.CONFIGURATION }}
+          /p:Platform=x64
+          /p:PlatformToolset=${{ env.PLATFORM_TOOLSET }}
+          /p:WindowsTargetPlatformVersion=10.0
+          /t:SMTCDisplay
+          /v:minimal
+
+      - name: Build plugin x86
+        run: >
+          msbuild SMTCDisplay.sln
+          /m
+          /p:Configuration=${{ env.CONFIGURATION }}
+          /p:Platform=x86
+          /p:PlatformToolset=${{ env.PLATFORM_TOOLSET }}
+          /p:WindowsTargetPlatformVersion=10.0
+          /t:SMTCDisplay
+          /v:minimal
+
+      - name: Build SmtcDebug x64
+        run: >
+          msbuild SMTCDisplay.sln
+          /m
+          /p:Configuration=${{ env.CONFIGURATION }}
+          /p:Platform=x64
+          /p:PlatformToolset=${{ env.PLATFORM_TOOLSET }}
+          /p:WindowsTargetPlatformVersion=10.0
+          /t:SmtcDebug
+          /v:minimal
+
+      - name: Package artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force dist | Out-Null
+
+          $x64Dll = "bin\x64\Release\SMTCDisplay.dll"
+          $x86Dll = "bin\Release\SMTCDisplay.dll"
+          $debug  = "bin\x64\Release\SmtcDebug.exe"
+
+          if (-not (Test-Path $x64Dll)) { throw "Missing $x64Dll" }
+          if (-not (Test-Path $x86Dll)) { throw "Missing $x86Dll" }
+
+          # 压缩包内文件名统一为 SMTCDisplay.dll，便于解压后直接放入 plugins
+          $stage = "dist\_stage"
+          New-Item -ItemType Directory -Force "$stage\x64" | Out-Null
+          New-Item -ItemType Directory -Force "$stage\x86" | Out-Null
+          Copy-Item $x64Dll "$stage\x64\SMTCDisplay.dll"
+          Copy-Item $x86Dll "$stage\x86\SMTCDisplay.dll"
+
+          Compress-Archive -Path "$stage\x64\SMTCDisplay.dll" -DestinationPath "dist\SMTCDisplay-x64.zip" -Force
+          Compress-Archive -Path "$stage\x86\SMTCDisplay.dll" -DestinationPath "dist\SMTCDisplay-x86.zip" -Force
+
+          if (Test-Path $debug) {
+            Compress-Archive -Path $debug -DestinationPath "dist\SmtcDebug-x64.zip" -Force
+          }
+
+          Get-ChildItem dist -File | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+            "{0}  {1}" -f $hash, $_.Name | Tee-Object -FilePath "dist\SHA256SUMS.txt" -Append
+            Write-Host ("{0} ({1} bytes) SHA256={2}" -f $_.Name, $_.Length, $hash)
+          }
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SMTCDisplay-binaries
+          path: |
+            dist/SMTCDisplay-x64.zip
+            dist/SMTCDisplay-x86.zip
+            dist/SmtcDebug-x64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Resolve release tag
+        id: tag
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $t = "${{ inputs.tag }}"
+          } else {
+            $t = "${{ github.ref_name }}"
+          }
+          if ([string]::IsNullOrWhiteSpace($t)) { throw "Empty tag" }
+          "name=$t" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Release tag: $t"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: SMTCDisplay ${{ steps.tag.outputs.name }}
+          draft: false
+          prerelease: ${{ contains(steps.tag.outputs.name, '-') || contains(steps.tag.outputs.name, 'alpha') || contains(steps.tag.outputs.name, 'beta') || contains(steps.tag.outputs.name, 'rc') }}
+          generate_release_notes: true
+          body: |
+            ## SMTCDisplay ${{ steps.tag.outputs.name }}
+
+            TrafficMonitor 网易云桌面歌词插件。
+
+            ### 下载说明
+
+            | 文件 | 适用 |
+            |------|------|
+            | `SMTCDisplay-x64.zip` | 64 位 TrafficMonitor |
+            | `SMTCDisplay-x86.zip` | 32 位 TrafficMonitor |
+            | `SmtcDebug-x64.zip` | SMTC 调试工具（可选） |
+
+            解压得到 `SMTCDisplay.dll`，复制到 TrafficMonitor 的 `plugins` 目录后重启。
+
+            ### 前置依赖
+
+            - 网易云需安装 [InfLink-rs](https://github.com/apoint123/inflink-rs) 以提供完整 SMTC（进度与 `NCM-id`）
+            - Windows 10 1809+ / Windows 11
+          files: |
+            dist/SMTCDisplay-x64.zip
+            dist/SMTCDisplay-x86.zip
+            dist/SmtcDebug-x64.zip
+            dist/SHA256SUMS.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
