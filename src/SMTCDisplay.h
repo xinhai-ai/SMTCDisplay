@@ -17,7 +17,6 @@ public:
     const wchar_t* GetInfo(PluginInfoIndex index) override;
     const wchar_t* GetTooltipInfo() override;
     void OnExtenedInfo(ExtendedInfoIndex index, const wchar_t* data) override;
-    void* GetPluginIcon() override;
 
     int GetCommandCount() override;
     const wchar_t* GetCommandName(int command_index) override;
@@ -34,7 +33,6 @@ private:
 
     static CSMTCDisplay m_instance;
     CLyricItem m_lyric_item;
-    HICON m_icon = nullptr;
 };
 
 #ifdef __cplusplus

@@ -52,17 +52,17 @@ const wchar_t* CSMTCDisplay::GetInfo(PluginInfoIndex index)
     switch (index)
     {
     case TMI_NAME:
-        return L"网易云桌面歌词";
+        return L"桌面歌词";
     case TMI_DESCRIPTION:
-        return L"仅支持网易云音乐（cloudmusic.exe）：从 SMTC 读取 NCM 歌曲 id，在线获取并同步显示双语歌词";
+        return L"暂时仅支持网易云音乐（cloudmusic.exe）：从 SMTC 读取 NCM 歌曲 id，在线获取并同步显示双语歌词";
     case TMI_AUTHOR:
-        return L"SMTCDisplay";
+        return L"xinhai-ai";
     case TMI_COPYRIGHT:
-        return L"Copyright (C) 2026";
+        return L"Copyright (C) by xinhai-ai 2026";
     case TMI_VERSION:
         return L"1.1.0";
     case TMI_URL:
-        return L"https://github.com/zhongyang219/TrafficMonitor";
+        return L"https://github.com/xinhai-ai/SMTCDisplay";
     default:
         return L"";
     }
@@ -86,16 +86,6 @@ void CSMTCDisplay::OnExtenedInfo(ExtendedInfoIndex index, const wchar_t* data)
     default:
         break;
     }
-}
-
-void* CSMTCDisplay::GetPluginIcon()
-{
-    if (!m_icon)
-    {
-        // 使用系统多媒体图标作为默认图标
-        m_icon = LoadIconW(nullptr, IDI_APPLICATION);
-    }
-    return m_icon;
 }
 
 int CSMTCDisplay::GetCommandCount()

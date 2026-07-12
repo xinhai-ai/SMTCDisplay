@@ -4,7 +4,7 @@
 
 const wchar_t* CLyricItem::GetItemName() const
 {
-    return L"网易云歌词";
+    return L"桌面歌词";
 }
 
 const wchar_t* CLyricItem::GetItemId() const
