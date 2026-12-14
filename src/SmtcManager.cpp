@@ -620,28 +620,6 @@ struct SmtcImpl : public std::enable_shared_from_this<SmtcImpl>
                     try { list.push_back(sessions.GetAt(i)); } catch (...) {}
                 }
             }
-            try
-            {
-                auto cur = mgr.GetCurrentSession();
-                if (cur)
-                {
-                    bool found = false;
-                    for (auto const& s : list)
-                    {
-                        if (s == cur)
-                        {
-                            found = true;
-                            break;
-                        }
-                    }
-                    if (!found)
-                        list.push_back(cur);
-                }
-            }
-            catch (...)
-            {
-            }
-
             for (auto const& s : list)
             {
                 std::wstring app_id;
@@ -649,6 +627,25 @@ struct SmtcImpl : public std::enable_shared_from_this<SmtcImpl>
                 if (!NcmLyrics::IsCloudMusicApp(app_id))
                     continue;
                 live_ncm.emplace_back(s, std::move(app_id));
+            }
+
+            // 仅当 GetSessions() 未枚举到网易云会话时，才回退看 GetCurrentSession()；
+            // 避免 GetCurrentSession() 返回不同 COM 代理指针导致与 GetSessions() 重复追踪
+            if (live_ncm.empty())
+            {
+                try
+                {
+                    auto cur = mgr.GetCurrentSession();
+                    if (cur)
+                    {
+                        std::wstring app_id = cur.SourceAppUserModelId().c_str();
+                        if (NcmLyrics::IsCloudMusicApp(app_id))
+                            live_ncm.emplace_back(cur, std::move(app_id));
+                    }
+                }
+                catch (...)
+                {
+                }
             }
         }
         catch (...)
@@ -1109,10 +1106,8 @@ void CSmtcManager::Refresh()
     else
         return;
 
-    // 定期或脏标记时兜底重扫会话列表，平时直接读取已跟踪会话的轻量同步属性
+    // 定期或脏标记时兜底重扫会话列表，之后继续读取已跟踪会话的时间轴与播放状态
     bool need_rescan = false;
-    std::vector<GlobalSystemMediaTransportControlsSession> sessions_copy;
-    std::vector<GlobalSystemMediaTransportControlsSession> missing_props;
     {
         std::lock_guard<std::mutex> lock(impl->state_mutex);
         const int64_t now_steady = SteadyMs();
@@ -1121,22 +1116,25 @@ void CSmtcManager::Refresh()
         {
             need_rescan = true;
         }
-        else
-        {
-            sessions_copy.reserve(impl->tracked.size());
-            for (auto const& ts : impl->tracked)
-            {
-                sessions_copy.push_back(ts.session);
-                if (!ts.props_loaded)
-                    missing_props.push_back(ts.session);
-            }
-        }
     }
 
     if (need_rescan)
     {
         impl->RescanSessions(false, false);
-        return;
+    }
+
+    std::vector<GlobalSystemMediaTransportControlsSession> sessions_copy;
+    std::vector<GlobalSystemMediaTransportControlsSession> props_refresh;
+    {
+        std::lock_guard<std::mutex> lock(impl->state_mutex);
+        sessions_copy.reserve(impl->tracked.size());
+        for (auto const& ts : impl->tracked)
+        {
+            sessions_copy.push_back(ts.session);
+            // 若尚未加载属性，或刚做过 5s 周期巡检，异步刷新一次媒体属性兜底防漏事件
+            if (!ts.props_loaded || need_rescan)
+                props_refresh.push_back(ts.session);
+        }
     }
 
     // 兜底刷新时间轴与播放状态（无需调用阻塞的 TryGetMediaPropertiesAsync）
@@ -1166,7 +1164,7 @@ void CSmtcManager::Refresh()
 
     impl->PublishAndNotify(best, false);
 
-    for (auto const& s : missing_props)
+    for (auto const& s : props_refresh)
         impl->RequestMediaPropsAsync(s, true);
 }
 
