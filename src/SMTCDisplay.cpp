@@ -40,8 +40,7 @@ ITMPlugin::OptionReturn CSMTCDisplay::ShowOptionsDialog(void* hParent)
     {
         g_data.m_setting_data = data;
         g_data.SaveConfig();
-        g_data.ResetLyricsCache();
-        g_data.Update();
+        g_data.RefreshLyricDisplay();
         return OR_OPTION_CHANGED;
     }
     return OR_OPTION_UNCHANGED;
@@ -70,6 +69,7 @@ const wchar_t* CSMTCDisplay::GetInfo(PluginInfoIndex index)
 
 const wchar_t* CSMTCDisplay::GetTooltipInfo()
 {
+    g_data.RefreshLyricDisplay();
     return g_data.GetTooltipText().c_str();
 }
 

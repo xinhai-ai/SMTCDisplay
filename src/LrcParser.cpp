@@ -75,6 +75,7 @@ bool CLrcParser::ParseTimeTag(const std::wstring& tag, int64_t& out_ms)
 void CLrcParser::ParseToMap(const std::wstring& content, std::map<int64_t, std::wstring>& out)
 {
     out.clear();
+    int64_t offset_ms = 0;
     std::wstringstream stream(content);
     std::wstring line;
     while (std::getline(stream, line))
@@ -95,6 +96,12 @@ void CLrcParser::ParseToMap(const std::wstring& content, std::map<int64_t, std::
             std::wstring tag = line.substr(pos + 1, end - pos - 1);
             pos = end + 1;
 
+            if (tag.size() >= 7 && _wcsnicmp(tag.c_str(), L"offset:", 7) == 0)
+            {
+                offset_ms = _wtoi64(tag.c_str() + 7);
+                continue;
+            }
+
             int64_t t = 0;
             if (ParseTimeTag(tag, t))
                 times.push_back(t);
@@ -107,7 +114,13 @@ void CLrcParser::ParseToMap(const std::wstring& content, std::map<int64_t, std::
         if (text.empty())
             continue;
         for (int64_t t : times)
-            out[t] = text;
+        {
+            // 按标准 LRC 规范：正 offset 表示提前显示（即有效时间戳前移）
+            int64_t adjusted = t - offset_ms;
+            if (adjusted < 0)
+                adjusted = 0;
+            out[adjusted] = text;
+        }
     }
 }
 
@@ -188,7 +201,9 @@ bool CLrcParser::ParseContent(const std::wstring& content)
         for (int64_t t : times)
         {
             LrcLine item;
-            item.time_ms = t + m_offset_ms;
+            // 按标准 LRC 规范：正 offset 表示提前显示（有效时间戳减去 offset）
+            int64_t adjusted = t - m_offset_ms;
+            item.time_ms = (adjusted < 0) ? 0 : adjusted;
             item.text = text;
             m_lines.push_back(std::move(item));
         }
@@ -262,15 +277,11 @@ int CLrcParser::GetCurrentIndex(int64_t position_ms) const
     if (m_lines.empty())
         return -1;
 
-    int idx = -1;
-    for (size_t i = 0; i < m_lines.size(); ++i)
-    {
-        if (m_lines[i].time_ms <= position_ms)
-            idx = static_cast<int>(i);
-        else
-            break;
-    }
-    return idx;
+    auto it = std::upper_bound(m_lines.begin(), m_lines.end(), position_ms,
+        [](int64_t pos, const LrcLine& line) { return pos < line.time_ms; });
+    if (it == m_lines.begin())
+        return -1;
+    return static_cast<int>(std::distance(m_lines.begin(), it) - 1);
 }
 
 std::wstring CLrcParser::GetCurrentLine(int64_t position_ms) const

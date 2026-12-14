@@ -2,6 +2,7 @@
 #include "SmtcManager.h"
 #include "LrcParser.h"
 #include <string>
+#include <deque>
 #include <mutex>
 #include <atomic>
 #include <cstdint>
@@ -31,6 +32,7 @@ struct SettingData
     bool hide_when_paused = true;     // 暂停时隐藏
     bool enable_scroll = true;        // 长歌词滚动
     LyricAlign align = LyricAlign::Left;
+    int lyric_offset_ms = 0;          // 歌词提前量（毫秒）：正值提前显示，负值延后
 };
 
 class CDataManager
@@ -41,10 +43,10 @@ public:
     void LoadConfig(const std::wstring& config_dir);
     void SaveConfig() const;
 
-    // 由主程序周期性调用：只处理 SMTC「播放信息变化」与拉词，不用 SMTC 推进歌词
+    // 由主程序周期性调用：触发兜底刷新并处理 SMTC 状态与拉词
     void Update();
 
-    // 绘制/取值前调用：用内置时钟刷新当前歌词行
+    // 绘制/取值前调用（UI 线程）：用内置时钟刷新当前歌词行与 Tooltip
     void RefreshLyricDisplay();
 
     void ResetLyricsCache();
@@ -54,9 +56,9 @@ public:
     bool IsSecondLineTranslation() const { return m_second_is_translation; }
     const std::wstring& GetTooltipText() const { return m_tooltip_text; }
 
-    bool IsCloudMusicSession() const { return m_is_cloudmusic; }
+    bool IsCloudMusicSession() const;
     bool ShouldHideDisplay() const;
-    LyricLoadState GetLoadState() const { return m_load_state; }
+    LyricLoadState GetLoadState() const;
     bool IsShowingStatusText() const { return m_showing_status; }
 
     // 本地估计的播放进度（毫秒）
@@ -70,13 +72,18 @@ private:
     CDataManager();
     ~CDataManager();
 
-    void TryLoadNcmLyrics(const CSmtcManager::MediaInfo& info);
+    void OnSmtcUpdate(const CSmtcManager::MediaInfo& info);
+    void ProcessSmtcInfo(const CSmtcManager::MediaInfo& info);
+
+    void TryLoadNcmLyrics(bool is_cloud, uint64_t song_id);
     void RequestNcmLyrics(uint64_t song_id);
     void ApplyPendingNcmLyrics();
 
-    // 播放时钟：以某次 SMTC 位置为锚点，之后用 QPC 计时
-    void AnchorClock(int64_t position_ms, bool playing);
-    void ResetClock();
+    // 播放时钟（需持有 m_state_mutex 调用）
+    void AnchorClockLocked(int64_t position_ms, int64_t steady_ms, double rate, bool playing);
+    void ResetClockLocked();
+    int64_t PredictLocalPosLocked(int64_t steady_ms) const;
+
     static int64_t SteadyMs();
     static std::wstring MakeMediaKey(const CSmtcManager::MediaInfo& info, uint64_t song_id);
 
@@ -84,34 +91,48 @@ private:
 
     CSmtcManager m_smtc;
     CLrcParser m_lrc;
-    std::mutex m_lrc_mutex;
+
+    // 锁顺序约定：m_state_mutex -> m_lrc_mutex -> m_ncm_pending_mutex（避免交叉加锁）
+    mutable std::mutex m_state_mutex;
+    mutable std::mutex m_lrc_mutex;
 
     std::wstring m_config_path;
     std::wstring m_loaded_key; // ncm:<id> 或 ncm:<id>:fail
     std::wstring m_media_key;  // 当前曲目指纹，用于检测 SMTC 切歌
+    uint64_t m_current_song_id = 0;
 
+    // 以下显示字符串仅在 UI 线程的 RefreshLyricDisplay() 中写入
     std::wstring m_lyric_text;
     std::wstring m_second_line_text;
     bool m_second_is_translation = false;
     std::wstring m_tooltip_text;
+    bool m_showing_status = false; // 当前绘制的是状态文案而非歌词
+
+    // 共享元数据与状态（由 m_state_mutex 保护）
     std::wstring m_lyric_source;
     std::wstring m_tip_title;
     std::wstring m_tip_artist;
     std::wstring m_tip_genres;
     int64_t m_tip_duration_ms = 0;
+    int64_t m_last_timeline_age_ms = 0;
+    bool m_last_has_updated_time = false;
 
     bool m_is_playing = false;
     bool m_is_cloudmusic = false;
     bool m_has_lrc = false;
     LyricLoadState m_load_state = LyricLoadState::Idle;
-    bool m_showing_status = false; // 当前绘制的是状态文案而非歌词
 
-    // 内置计时器锚点
+    // 内置计时器锚点与最小延迟包络校准状态（由 m_state_mutex 保护）
     bool m_clock_valid = false;
     bool m_clock_playing = false;
     int64_t m_clock_base_pos_ms = 0;
     int64_t m_clock_base_steady_ms = 0;
     int64_t m_clock_duration_ms = 0;
+    double m_clock_rate = 1.0;
+
+    uint64_t m_last_timeline_seq = 0;
+    int m_fast_converge_remaining = 0;
+    std::deque<int64_t> m_err_window;
 
     std::atomic<bool> m_ncm_fetching{ false };
     std::atomic<uint64_t> m_ncm_fetching_id{ 0 };

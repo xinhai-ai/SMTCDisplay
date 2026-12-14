@@ -22,6 +22,9 @@ namespace
     void LoadToUi(HWND hDlg, const SettingData& data)
     {
         SetDlgItemInt(hDlg, IDC_WIDTH_EDIT, data.window_width, FALSE);
+        wchar_t offset_buf[32];
+        swprintf_s(offset_buf, L"%d", data.lyric_offset_ms);
+        SetDlgItemTextW(hDlg, IDC_OFFSET_EDIT, offset_buf);
         CheckDlgButton(hDlg, IDC_HIDE_WHEN_PAUSED, data.hide_when_paused ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(hDlg, IDC_ENABLE_SCROLL, data.enable_scroll ? BST_CHECKED : BST_UNCHECKED);
         InitAlignCombo(GetDlgItem(hDlg, IDC_ALIGN_COMBO), data.align);
@@ -36,6 +39,19 @@ namespace
             if (width < 40) width = 40;
             if (width > 2000) width = 2000;
             data.window_width = static_cast<int>(width);
+        }
+
+        wchar_t offset_buf[32] = {};
+        if (GetDlgItemTextW(hDlg, IDC_OFFSET_EDIT, offset_buf, 32) > 0)
+        {
+            wchar_t* end = nullptr;
+            long val = wcstol(offset_buf, &end, 10);
+            if (end != offset_buf)
+            {
+                if (val < -5000) val = -5000;
+                if (val > 5000) val = 5000;
+                data.lyric_offset_ms = static_cast<int>(val);
+            }
         }
 
         data.hide_when_paused = IsDlgButtonChecked(hDlg, IDC_HIDE_WHEN_PAUSED) == BST_CHECKED;

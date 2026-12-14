@@ -28,6 +28,7 @@
 #include <winrt/Windows.Storage.Streams.h>
 
 #include <cstdio>
+#include <cmath>
 #include <iostream>
 #include <iomanip>
 #include <string>
@@ -111,6 +112,25 @@ namespace
         return buf;
     }
 
+    std::wstring FormatMsPrecise(int64_t ms)
+    {
+        if (ms < 0)
+            return L"--:--.---";
+        int64_t frac = ms % 1000;
+        int64_t total_sec = ms / 1000;
+        int64_t h = total_sec / 3600;
+        int64_t m = (total_sec % 3600) / 60;
+        int64_t s = total_sec % 60;
+        wchar_t buf[48];
+        if (h > 0)
+            swprintf_s(buf, L"%lld:%02lld:%02lld.%03lld", static_cast<long long>(h),
+                static_cast<long long>(m), static_cast<long long>(s), static_cast<long long>(frac));
+        else
+            swprintf_s(buf, L"%02lld:%02lld.%03lld", static_cast<long long>(m),
+                static_cast<long long>(s), static_cast<long long>(frac));
+        return buf;
+    }
+
     std::wstring FormatDuration(TimeSpan ts)
     {
         return FormatMs(ts.count() / 10000);
@@ -127,7 +147,9 @@ namespace
         std::wstring subtitle;
         std::wstring track_number;
         std::wstring status;
+        std::wstring playback_rate;
         std::wstring position;
+        std::wstring last_updated;
         std::wstring start_time;
         std::wstring end_time;
         std::wstring min_seek;
@@ -154,12 +176,35 @@ namespace
             snap.app_id = L"(error)";
         }
 
+        bool is_playing = false;
+        double rate = 1.0;
         try
         {
             auto playback = session.GetPlaybackInfo();
             if (playback)
             {
-                snap.status = StatusName(playback.PlaybackStatus());
+                auto st = playback.PlaybackStatus();
+                is_playing = (st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+                snap.status = StatusName(st);
+                try
+                {
+                    auto rate_ref = playback.PlaybackRate();
+                    if (rate_ref)
+                    {
+                        rate = rate_ref.Value();
+                        wchar_t rbuf[32];
+                        swprintf_s(rbuf, L"%.2fx", rate);
+                        snap.playback_rate = rbuf;
+                    }
+                    else
+                    {
+                        snap.playback_rate = L"(default 1.00x)";
+                    }
+                }
+                catch (...)
+                {
+                    snap.playback_rate = L"(n/a)";
+                }
                 auto controls = playback.Controls();
                 if (controls)
                 {
@@ -181,6 +226,7 @@ namespace
 
         try
         {
+            auto now_100ns = winrt::clock::now().time_since_epoch().count();
             auto timeline = session.GetTimelineProperties();
             if (timeline)
             {
@@ -191,8 +237,31 @@ namespace
                 if (dur < 0)
                     dur = 0;
 
-                snap.position = FormatMs(pos_ms) + L" / " + FormatMs(dur)
-                    + L"  (raw pos=" + FormatDuration(timeline.Position()) + L")";
+                int64_t updated_100ns = 0;
+                try { updated_100ns = timeline.LastUpdatedTime().time_since_epoch().count(); } catch (...) {}
+
+                int64_t extrap_ms = pos_ms;
+                if (updated_100ns > 0)
+                {
+                    int64_t age_ms = (now_100ns - updated_100ns) / 10000;
+                    if (is_playing && age_ms >= 0 && age_ms <= (dur > 0 ? dur + 30000 : 3600000))
+                    {
+                        extrap_ms = pos_ms + static_cast<int64_t>(std::llround(static_cast<double>(age_ms) * rate));
+                        if (dur > 0 && extrap_ms > dur)
+                            extrap_ms = dur;
+                    }
+                    wchar_t ubuf[128];
+                    swprintf_s(ubuf, L"age=%lldms  extrap=%s",
+                        static_cast<long long>(age_ms), FormatMsPrecise(extrap_ms).c_str());
+                    snap.last_updated = ubuf;
+                }
+                else
+                {
+                    snap.last_updated = L"(not set)";
+                }
+
+                snap.position = FormatMsPrecise(pos_ms) + L" / " + FormatMsPrecise(dur)
+                    + L"  (raw=" + std::to_wstring(pos_ms) + L"ms)";
                 snap.start_time = FormatDuration(timeline.StartTime());
                 snap.end_time = FormatDuration(timeline.EndTime());
                 snap.min_seek = FormatDuration(timeline.MinSeekTime());
@@ -309,6 +378,8 @@ namespace
         std::cout << "\n";
         PrintLine("AppId", s.app_id);
         PrintLine("Status", s.status);
+        if (!s.playback_rate.empty())
+            PrintLine("PlaybackRate", s.playback_rate);
         PrintLine("Title", s.title.empty() ? L"(empty)" : s.title);
         PrintLine("Artist", s.artist.empty() ? L"(empty)" : s.artist);
         PrintLine("Album", s.album.empty() ? L"(empty)" : s.album);
@@ -320,6 +391,8 @@ namespace
         if (!s.track_number.empty())
             PrintLine("Track#", s.track_number);
         PrintLine("Position", s.position);
+        if (!s.last_updated.empty())
+            PrintLine("LastUpdated", s.last_updated);
         PrintLine("Start/End", s.start_time + L" ~ " + s.end_time);
         PrintLine("SeekRange", s.min_seek + L" ~ " + s.max_seek);
         PrintLine("Thumbnail", s.has_thumbnail ? L"yes" : L"no");
