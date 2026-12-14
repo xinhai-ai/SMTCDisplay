@@ -21,3 +21,4 @@ ipch/
 *.exp
 *.iobj
 *.ipdb
+VolumeCap.ini
