@@ -1,6 +1,7 @@
 #pragma once
 #include "SmtcManager.h"
 #include "LrcParser.h"
+#include "AudioVisualizer.h"
 #include <string>
 #include <deque>
 #include <mutex>
@@ -14,6 +15,13 @@ enum class LyricAlign
     Left = 0,
     Center = 1,
     Right = 2
+};
+
+enum class VisualizerStyle
+{
+    Bars = 0,    // 频谱柱状图
+    Mirror = 1,  // 对称波形柱
+    Wave = 2     // 时域波形曲线
 };
 
 // 歌词加载状态（界面可见提示）
@@ -33,6 +41,11 @@ struct SettingData
     bool enable_scroll = true;        // 长歌词滚动
     LyricAlign align = LyricAlign::Left;
     int lyric_offset_ms = 0;          // 歌词提前量（毫秒）：正值提前显示，负值延后
+    int spectrum_width = 80;          // 音频波形显示宽度 @ 96DPI
+    VisualizerStyle visualizer_style = VisualizerStyle::Bars;
+    bool lyric_bg_wave = true;        // 在歌词背景叠加音频波形（前景歌词+背景波形）
+    int wave_opacity = 35;            // 波形不透明度百分比（5~100）
+    bool wave_fallback_global = true; // 网易云暂停/未运行时改为监听系统全局波形
 };
 
 class CDataManager
@@ -58,8 +71,13 @@ public:
 
     bool IsCloudMusicSession() const;
     bool ShouldHideDisplay() const;
+    bool ShouldHideSpectrum(const CAudioVisualizer::VisualData& vis) const;
     LyricLoadState GetLoadState() const;
     bool IsShowingStatusText() const { return m_showing_status; }
+
+    // 音频频谱 / 波形可视化
+    void TouchVisualizer();
+    CAudioVisualizer::VisualData GetVisualSnapshot() const;
 
     // 本地估计的播放进度（毫秒）
     int64_t GetLocalPositionMs() const;
@@ -91,6 +109,7 @@ private:
 
     CSmtcManager m_smtc;
     CLrcParser m_lrc;
+    CAudioVisualizer m_visualizer;
 
     // 锁顺序约定：m_state_mutex -> m_lrc_mutex -> m_ncm_pending_mutex（避免交叉加锁）
     mutable std::mutex m_state_mutex;

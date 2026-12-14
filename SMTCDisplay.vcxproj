@@ -178,6 +178,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="include\PluginInterface.h" />
+    <ClInclude Include="src\AudioVisualizer.h" />
     <ClInclude Include="src\DataManager.h" />
     <ClInclude Include="src\LrcParser.h" />
     <ClInclude Include="src\NcmLyrics.h" />
@@ -189,6 +190,7 @@
     <ClInclude Include="src\SmtcManager.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="src\AudioVisualizer.cpp" />
     <ClCompile Include="src\DataManager.cpp" />
     <ClCompile Include="src\dllmain.cpp" />
     <ClCompile Include="src\LrcParser.cpp" />

@@ -11,6 +11,7 @@ CDataManager::CDataManager() = default;
 
 CDataManager::~CDataManager()
 {
+    m_visualizer.Shutdown();
     m_smtc.SetUpdateCallback(nullptr);
     m_smtc.Shutdown();
 
@@ -156,6 +157,27 @@ void CDataManager::LoadConfig(const std::wstring& config_dir)
         offset_ms = 5000;
     m_setting_data.lyric_offset_ms = offset_ms;
 
+    int spec_w = GetPrivateProfileIntW(L"config", L"spectrum_width", 80, m_config_path.c_str());
+    if (spec_w < 30)
+        spec_w = 30;
+    if (spec_w > 600)
+        spec_w = 600;
+    m_setting_data.spectrum_width = spec_w;
+
+    int vis_style = GetPrivateProfileIntW(L"config", L"visualizer_style", 0, m_config_path.c_str());
+    if (vis_style < 0 || vis_style > 2)
+        vis_style = 0;
+    m_setting_data.visualizer_style = static_cast<VisualizerStyle>(vis_style);
+    m_setting_data.lyric_bg_wave = GetPrivateProfileIntW(L"config", L"lyric_bg_wave", 1, m_config_path.c_str()) != 0;
+
+    int wave_op = GetPrivateProfileIntW(L"config", L"wave_opacity", 35, m_config_path.c_str());
+    if (wave_op < 5)
+        wave_op = 5;
+    if (wave_op > 100)
+        wave_op = 100;
+    m_setting_data.wave_opacity = wave_op;
+    m_setting_data.wave_fallback_global = GetPrivateProfileIntW(L"config", L"wave_fallback_global", 1, m_config_path.c_str()) != 0;
+
     // 绑定 SMTC 事件驱动回调：收到时间轴/播放状态/曲目变化立即更新时钟与歌词状态
     m_smtc.SetUpdateCallback([this](const CSmtcManager::MediaInfo& info) {
         OnSmtcUpdate(info);
@@ -173,6 +195,11 @@ void CDataManager::SaveConfig() const
     WritePrivateProfileIntW_(L"config", L"enable_scroll", m_setting_data.enable_scroll ? 1 : 0, m_config_path.c_str());
     WritePrivateProfileIntW_(L"config", L"align", static_cast<int>(m_setting_data.align), m_config_path.c_str());
     WritePrivateProfileIntW_(L"config", L"lyric_offset_ms", m_setting_data.lyric_offset_ms, m_config_path.c_str());
+    WritePrivateProfileIntW_(L"config", L"spectrum_width", m_setting_data.spectrum_width, m_config_path.c_str());
+    WritePrivateProfileIntW_(L"config", L"visualizer_style", static_cast<int>(m_setting_data.visualizer_style), m_config_path.c_str());
+    WritePrivateProfileIntW_(L"config", L"lyric_bg_wave", m_setting_data.lyric_bg_wave ? 1 : 0, m_config_path.c_str());
+    WritePrivateProfileIntW_(L"config", L"wave_opacity", m_setting_data.wave_opacity, m_config_path.c_str());
+    WritePrivateProfileIntW_(L"config", L"wave_fallback_global", m_setting_data.wave_fallback_global ? 1 : 0, m_config_path.c_str());
 }
 
 void CDataManager::RequestNcmLyrics(uint64_t song_id)
@@ -379,6 +406,38 @@ bool CDataManager::ShouldHideDisplay() const
     return false;
 }
 
+bool CDataManager::ShouldHideSpectrum(const CAudioVisualizer::VisualData& vis) const
+{
+    if (!m_setting_data.hide_when_paused)
+        return false;
+
+    if (m_setting_data.wave_fallback_global)
+        return !vis.has_signal;
+
+    bool is_cloud = false;
+    bool is_playing = false;
+    {
+        std::lock_guard<std::mutex> lock(m_state_mutex);
+        is_cloud = m_is_cloudmusic;
+        is_playing = m_is_playing;
+    }
+
+    // 网易云会话存在时，跟随网易云播停状态；否则按系统是否有音频信号决定
+    if (is_cloud)
+        return !is_playing;
+    return !vis.has_signal;
+}
+
+void CDataManager::TouchVisualizer()
+{
+    m_visualizer.Touch();
+}
+
+CAudioVisualizer::VisualData CDataManager::GetVisualSnapshot() const
+{
+    return m_visualizer.GetSnapshot();
+}
+
 void CDataManager::RefreshLyricDisplay()
 {
     // 若后台拉词刚完成，直接在下一次 UI 刷新时生效，不等下个 DataRequired 周期
@@ -418,13 +477,14 @@ void CDataManager::RefreshLyricDisplay()
         tip_genres = m_tip_genres;
     }
 
-    if (!is_cloud)
+    if (!is_cloud || (m_setting_data.hide_when_paused && !is_playing))
     {
-        m_tooltip_text.clear();
+        if (m_setting_data.wave_fallback_global && m_visualizer.GetSnapshot().has_signal)
+            m_tooltip_text = L"系统全局音频波形";
+        else
+            m_tooltip_text.clear();
         return;
     }
-    if (m_setting_data.hide_when_paused && !is_playing)
-        return;
 
     auto fmt = [](int64_t ms) {
         if (ms < 0)

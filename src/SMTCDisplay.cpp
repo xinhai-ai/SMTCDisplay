@@ -24,6 +24,7 @@ IPluginItem* CSMTCDisplay::GetItem(int index)
     switch (index)
     {
     case 0: return &m_lyric_item;
+    case 1: return &m_spectrum_item;
     default: return nullptr;
     }
 }

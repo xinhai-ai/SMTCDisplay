@@ -33,6 +33,7 @@ private:
 
     static CSMTCDisplay m_instance;
     CLyricItem m_lyric_item;
+    CSpectrumItem m_spectrum_item;
 };
 
 #ifdef __cplusplus
